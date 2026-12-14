@@ -143,3 +143,20 @@ Notes:
 - Volume: the Stage Air has its own volume knob. ALSA `PCM` (`amixer -c V2 sset PCM 100%`) is at 66% by default.
 - Remote control on the road needs a network. The Pi joins only known Wi‑Fi networks (NetworkManager profiles, `nmcli con show`), including the Starlink hotspot `TheMoon`, and the PWA is then at `http://retropie.local`. Without a network, Pianoteq starts with the last preset.
 - Power: a Pi 5 needs a 5 V/5 A (27 W) USB‑C supply or power bank. USB audio and MIDI devices draw power from the Pi as well.
+
+## Browser as speaker (phone/iPad/PC): live stream
+
+With no USB audio interface connected, Pianoteq plays to an ALSA loopback card. The stream service sends that audio to the browser. Open **http://piano.local/listen.html** and press Start.
+
+```
+Pianoteq ─► hw:Loopback,0 (snd-aloop, 48 kHz S16, period 256) ─► hw:Loopback,1 ─► arecord ─► pianoteq-stream.py (:8082)
+          ─► nginx /audio (WebSocket) ─► listen.html: bounded jitter buffer ─► AudioWorklet (https) / ScriptProcessor (http)
+```
+
+- Wire format: one message per 128 frames: `uint32 LE seq` followed by S16_LE stereo at 48 kHz (375 msg/s, ~1.5 Mbit/s).
+- Pianoteq **must** use buffer 256 on the loopback. `snd-aloop` runs on the 4 ms kernel tick (HZ=250) and takes ~192 frames per tick. With 128 Pianoteq underruns, and the stream gets 64-frame jumps that sound like crackle whose volume follows the notes.
+- Receiver: an underrun plays silence until the buffer is refilled to the target. Lag control: if the queue stays more than 5 ms above the target for 250 ms, the excess is dropped. Hard cap: target + 100 ms.
+- Wi‑Fi power save is off (`/etc/NetworkManager/conf.d/wifi-powersave-off.conf`), because it causes latency spikes.
+- On http the receiver has no AudioWorklet and falls back to ScriptProcessor (256), which adds latency. https is the next step.
+- iOS: the page sets `navigator.audioSession.type = 'playback'`, so it plays in silent mode too.
+- `probe.html` measures the browser's own output latency without the stream.

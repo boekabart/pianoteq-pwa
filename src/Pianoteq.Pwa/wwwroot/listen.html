@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pianoteq listen</title>
+<!-- Browser receiver for pi/pianoteq-stream.py (see docs/pianoteq-wifi-tesla-brief.md, milestone D).
+     Wire format per message: uint32 LE seq, then 128 frames S16_LE stereo @ 48 kHz. -->
+<style>
+  body { font: 20px system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; }
+  h1 { font-size: 24px; margin: 0 0 12px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+  button, select { font: inherit; padding: 14px 24px; border: 0; border-radius: 10px; background: #2a6; color: #fff; }
+  select { background: #333; padding: 12px; }
+  button:disabled { background: #444; color: #888; }
+  #stop { background: #a33; }
+  table { border-collapse: collapse; }
+  td { padding: 3px 16px 3px 0; vertical-align: top; }
+  td:first-child { color: #9ab; }
+  .bad { color: #f77; } .ok { color: #7e7; }
+</style>
+</head>
+<body>
+<h1>Pianoteq listen</h1>
+<div class="row">
+  <button id="start">Start</button>
+  <button id="stop" disabled>Stop</button>
+  <button id="click" disabled>Local click</button>
+  <label>Buffer <select id="target">
+    <option value="128">128 (2.7 ms)</option>
+    <option value="256">256 (5.3 ms)</option>
+    <option value="512" selected>512 (10.7 ms)</option>
+    <option value="1024">1024 (21 ms)</option>
+    <option value="2048">2048 (43 ms)</option>
+  </select></label>
+</div>
+<table id="info"></table>
+<script>
+// Bounded jitter buffer. Shared by the AudioWorklet (source injected via toString) and the ScriptProcessor path.
+class Ring {
+  constructor() {
+    this.cap = 1 << 15; this.mask = this.cap - 1;
+    this.L = new Float32Array(this.cap); this.R = new Float32Array(this.cap);
+    this.r = 0; this.n = 0; this.playing = false;
+    this.under = 0; this.over = 0; this.minN = Infinity; this.maxN = 0;
+    this.wMin = Infinity; this.wFrames = 0;
+    this.configure(512);
+  }
+  configure(target) { this.target = target; this.max = target + 4800; } // hard cap: target + 100 ms
+  reset() { this.n = 0; this.playing = false; }
+  push(buf) {
+    const s = new Int16Array(buf, 4), frames = s.length >> 1;
+    for (let f = 0; f < frames; f++) {
+      const i = (this.r + this.n) & this.mask;
+      this.L[i] = s[2 * f] / 32768; this.R[i] = s[2 * f + 1] / 32768;
+      this.n++;
+    }
+    if (this.n > this.max) this.drop(this.n - this.target); // safety net only
+    if (this.n > this.maxN) this.maxN = this.n;
+  }
+  pull(L, R) {
+    const len = L.length;
+    let i = 0;
+    if (!this.playing && this.n >= this.target) this.playing = true;
+    if (this.playing) {
+      for (; i < len && this.n > 0; i++) {
+        L[i] = this.L[this.r]; R[i] = this.R[this.r];
+        this.r = (this.r + 1) & this.mask; this.n--;
+      }
+      if (i < len) { this.under++; this.playing = false; } // underrun: silence until refilled to target
+    }
+    for (; i < len; i++) { L[i] = 0; R[i] = 0; }
+    if (this.n < this.minN) this.minN = this.n;
+    // Latency control: audio that never drains below target for 250 ms is lag, not jitter -> drop it.
+    // ponytail: hard skip (tiny click); a slow adaptive resampler is the upgrade if this is audible.
+    if (this.playing && this.n < this.wMin) this.wMin = this.n;
+    if ((this.wFrames += len) >= 12000) {
+      if (this.wMin !== Infinity && this.wMin > this.target + 256) this.drop(this.wMin - this.target); // 5 ms hysteresis
+      this.wMin = Infinity; this.wFrames = 0;
+    }
+  }
+  drop(frames) { this.r = (this.r + frames) & this.mask; this.n -= frames; this.over++; }
+  stats() {
+    const s = { n: this.n, minN: this.minN, maxN: this.maxN, under: this.under, over: this.over };
+    this.minN = Infinity; this.maxN = 0;
+    return s;
+  }
+}
+
+const WORKLET_SRC = Ring.toString() + `
+registerProcessor('ring-player', class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.ring = new Ring(); this.calls = 0;
+    this.port.onmessage = e => {
+      const d = e.data;
+      if (d instanceof ArrayBuffer) this.ring.push(d);
+      else if (d.target) this.ring.configure(d.target);
+      else if (d.reset) this.ring.reset();
+    };
+  }
+  process(_, outputs) {
+    const out = outputs[0];
+    this.ring.pull(out[0], out[1] || new Float32Array(out[0].length));
+    if (++this.calls % 94 === 0) this.port.postMessage(this.ring.stats()); // ~4x/s at 128-frame quanta
+    return true;
+  }
+});`;
+
+const $ = id => document.getElementById(id);
+const fmtMs = s => s == null ? 'unavailable' : (s * 1000).toFixed(1) + ' ms';
+let ctx, node, sp, ring, ws, running = false, mode = '', last = {}, error = '';
+let packets = 0, gaps = 0, reconnects = 0, nextSeq = -1, lastArrival = 0, maxGap = 0, pps = 0;
+
+const send = msg => node ? node.port.postMessage(msg, msg instanceof ArrayBuffer ? [msg] : []) : null;
+
+function onPacket(buf) {
+  const now = performance.now();
+  if (lastArrival) maxGap = Math.max(maxGap, now - lastArrival);
+  lastArrival = now;
+  const seq = new DataView(buf).getUint32(0, true);
+  if (nextSeq >= 0 && seq !== nextSeq) gaps++;
+  nextSeq = (seq + 1) >>> 0;
+  packets++;
+  if (node) send(buf); else ring.push(buf);
+}
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/audio');
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = e => onPacket(e.data);
+  ws.onopen = () => { nextSeq = -1; node ? send({ reset: 1 }) : ring.reset(); };
+  ws.onclose = () => { if (running) { reconnects++; setTimeout(connect, 1000); } };
+}
+
+async function start() {
+  error = '';
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback'; // iOS: play in silent mode
+    ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+    await ctx.resume();
+    if (ctx.sampleRate !== 48000) throw new Error(`AudioContext runs at ${ctx.sampleRate} Hz, stream is 48000 Hz`);
+    const target = +$('target').value;
+    if (ctx.audioWorklet) {
+      await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' })));
+      node = new AudioWorkletNode(ctx, 'ring-player', { outputChannelCount: [2] });
+      node.port.onmessage = e => { last = e.data; };
+      node.connect(ctx.destination);
+      send({ target });
+      mode = 'AudioWorklet';
+    } else { // plain http: no worklet, fall back to the deprecated main-thread ScriptProcessor
+      ring = new Ring(); ring.configure(target);
+      sp = ctx.createScriptProcessor(256, 1, 2);
+      sp.onaudioprocess = e => ring.pull(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1));
+      sp.connect(ctx.destination);
+      mode = 'ScriptProcessor (256)';
+    }
+    running = true;
+    connect();
+    $('start').disabled = true; $('stop').disabled = false; $('click').disabled = false;
+  } catch (e) {
+    error = e.name + ': ' + e.message;
+    stop();
+  }
+}
+
+function stop() {
+  running = false;
+  if (ws) ws.close();
+  if (ctx) ctx.close();
+  ws = ctx = node = sp = ring = null;
+  $('start').disabled = false; $('stop').disabled = true; $('click').disabled = true;
+}
+
+function click() {
+  if (!ctx) return;
+  const t = ctx.currentTime, osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.frequency.value = 1000;
+  gain.gain.setValueAtTime(0.08, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(t); osc.stop(t + 0.04);
+}
+
+function render() {
+  if (ring) last = ring.stats();
+  const ms = f => f == null || f === Infinity ? '' : (f / 48).toFixed(1) + ' ms';
+  const rows = {
+    'Mode': mode || '-',
+    'Connection': ws ? ['connecting', 'open', 'closing', 'closed'][ws.readyState] : 'stopped',
+    'Stream': '48 kHz, S16 stereo, 128 frames/msg',
+    'AudioContext': ctx ? `${ctx.state}, ${ctx.sampleRate} Hz, base ${fmtMs(ctx.baseLatency)}, output ${fmtMs(ctx.outputLatency)}` : '-',
+    'Queue now / min / max': last.n == null ? '-' : `${ms(last.n)} / ${ms(last.minN)} / ${ms(last.maxN)}`,
+    'Underruns / lag drops': last.under == null ? '-' : `${last.under} / ${last.over}`,
+    'Seq gaps / reconnects': `${gaps} / ${reconnects}`,
+    'Packets/s (expect 375)': String(pps),
+    'Max arrival gap': maxGap.toFixed(1) + ' ms',
+    'isSecureContext': String(window.isSecureContext),
+    'Error': error || 'none'
+  };
+  $('info').innerHTML = Object.entries(rows).map(([k, v]) =>
+    `<tr><td>${k}</td><td class="${k === 'Error' && v !== 'none' ? 'bad' : ''}">${v}</td></tr>`).join('');
+}
+
+setInterval(() => { pps = packets * 4; packets = 0; render(); maxGap = 0; }, 250);
+$('start').onclick = start;
+$('stop').onclick = stop;
+$('click').onclick = click;
+$('target').onchange = () => { const t = +$('target').value; node ? send({ target: t }) : ring && ring.configure(t); };
+render();
+</script>
+</body>
+</html>

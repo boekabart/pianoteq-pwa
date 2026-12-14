@@ -1,0 +1,11 @@
+[Unit]
+Description=Pianoteq audio stream (ALSA loopback -> WebSocket :8082)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/bin/pianoteq-stream.py
+Restart=always
+RestartSec=2
+Nice=-10
+
+[Install]
+WantedBy=default.target
