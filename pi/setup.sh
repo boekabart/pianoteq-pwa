@@ -15,6 +15,15 @@ install_if_changed "$D/piano-mdns.sh" "$HOME/bin/piano-mdns.sh" 755
 install_if_changed "$D/piano-mdns.service" "$HOME/.config/systemd/user/piano-mdns.service" 644
 mdns_changed=$changed
 
+# System files (root): Stage Air volume buttons via triggerhappy
+th_changed=
+root_install() { # src dst
+  cmp -s "$1" "$2" || { sudo install -D -m 644 "$1" "$2"; th_changed=1; echo "updated $2"; }
+}
+root_install "$D/triggerhappy-volume.conf" /etc/triggerhappy/triggers.d/stageair-volume.conf
+root_install "$D/triggerhappy-override.conf" /etc/systemd/system/triggerhappy.service.d/override.conf
+if [ -n "$th_changed" ]; then sudo systemctl daemon-reload; sudo systemctl restart triggerhappy; echo "restarted triggerhappy"; fi
+
 # Stage Air V2 prefs: copy of the home prefs, only the audio device and rate (48 kHz only) differ.
 # ponytail: made once; delete the file to regenerate it from the current home prefs.
 P=$HOME/.config/Modartt

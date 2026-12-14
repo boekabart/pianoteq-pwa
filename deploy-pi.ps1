@@ -12,7 +12,7 @@ Set-Location $PSScriptRoot
 
 Write-Host "🔧 Pi config" -ForegroundColor Cyan
 ssh $PiHost "mkdir -p /tmp/pianoteq-deploy"
-scp -q pi/setup.sh pi/pianoteq.service pi/pianoteq-headless.sh pi/piano-mdns.sh pi/piano-mdns.service "${PiHost}:/tmp/pianoteq-deploy/"
+scp -q pi/setup.sh pi/pianoteq.service pi/pianoteq-headless.sh pi/piano-mdns.sh pi/piano-mdns.service pi/triggerhappy-volume.conf pi/triggerhappy-override.conf "${PiHost}:/tmp/pianoteq-deploy/"
 ssh $PiHost "sh /tmp/pianoteq-deploy/setup.sh"
 
 if ($SkipImage) { return }

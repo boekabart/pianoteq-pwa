@@ -42,6 +42,7 @@ function render() {
     'sampleRate': ctx ? ctx.sampleRate + ' Hz' : '',
     'baseLatency': ctx ? ms(ctx.baseLatency) : '',
     'outputLatency': ctx ? ms(ctx.outputLatency) : '',
+    'audioSession': navigator.audioSession ? navigator.audioSession.type : 'n/a (not Safari)',
     'isSecureContext': String(window.isSecureContext),
     'AudioWorklet': worklet,
     'Errors': errors.length ? errors.join('<br>') : 'none'
@@ -55,6 +56,8 @@ function render() {
 
 async function start() {
   try {
+    // iOS Safari mutes Web Audio in silent mode unless the session is 'playback' (Safari 16.4+)
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
     try {
       ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
     } catch (e) {
