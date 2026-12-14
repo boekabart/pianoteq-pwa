@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio probe</title>
+<!-- Milestone A of docs/pianoteq-wifi-tesla-brief.md: browser's own audio output, no Pi/streaming involved. -->
+<style>
+  body { font: 20px system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; }
+  h1 { font-size: 24px; margin: 0 0 12px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  button { font: inherit; padding: 16px 28px; border: 0; border-radius: 10px; background: #2a6; color: #fff; }
+  button:disabled { background: #444; color: #888; }
+  #pad { width: 100%; height: 220px; border-radius: 16px; background: #246; display: flex; align-items: center;
+         justify-content: center; font-size: 28px; user-select: none; touch-action: none; margin-bottom: 16px; }
+  #pad.hit { background: #48c; }
+  table { border-collapse: collapse; }
+  td { padding: 4px 16px 4px 0; vertical-align: top; }
+  td:first-child { color: #9ab; }
+  .bad { color: #f77; } .ok { color: #7e7; }
+  #ua { font-size: 14px; color: #888; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>Audio probe</h1>
+<div class="row">
+  <button id="start">Start audio</button>
+  <button id="metro" disabled>Metronome: off</button>
+</div>
+<div id="pad">Tap here (or press space) → click</div>
+<table id="info"></table>
+<p id="ua"></p>
+<script>
+let ctx, metroTimer, nextBeat = 0, worklet = 'not tested';
+const errors = [];
+const $ = id => document.getElementById(id);
+const ms = s => s == null ? 'unavailable' : (s * 1000).toFixed(1) + ' ms';
+
+function render() {
+  const rows = {
+    'AudioContext state': ctx ? ctx.state : 'not started',
+    'sampleRate': ctx ? ctx.sampleRate + ' Hz' : '',
+    'baseLatency': ctx ? ms(ctx.baseLatency) : '',
+    'outputLatency': ctx ? ms(ctx.outputLatency) : '',
+    'isSecureContext': String(window.isSecureContext),
+    'AudioWorklet': worklet,
+    'Errors': errors.length ? errors.join('<br>') : 'none'
+  };
+  $('info').innerHTML = Object.entries(rows).map(([k, v]) => {
+    const bad = /^(false|failed|unavailable)/.test(v) || (k === 'Errors' && v !== 'none');
+    const cls = bad ? 'bad' : (['true', 'running', 'ok'].includes(v) ? 'ok' : '');
+    return `<tr><td>${k}</td><td class="${cls}">${v}</td></tr>`;
+  }).join('');
+}
+
+async function start() {
+  try {
+    try {
+      ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
+    } catch (e) {
+      errors.push('48 kHz refused (' + e.name + '), using default rate');
+      ctx = new AudioContext({ latencyHint: 'interactive' });
+    }
+    await ctx.resume();
+    ctx.onstatechange = render;
+    $('start').disabled = true;
+    $('metro').disabled = false;
+    if (!ctx.audioWorklet) {
+      worklet = 'unavailable';
+    } else {
+      try { // real check: load a module, not just feature presence
+        const src = 'registerProcessor("p", class extends AudioWorkletProcessor { process() { return true; } });';
+        await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'application/javascript' })));
+        new AudioWorkletNode(ctx, 'p');
+        worklet = 'ok';
+      } catch (e) { worklet = 'failed: ' + e.name + ' ' + e.message; }
+    }
+  } catch (e) { errors.push(e.name + ': ' + e.message); }
+  render();
+}
+
+function click(t, freq = 1000) {
+  if (!ctx || ctx.state !== 'running') return;
+  t = t ?? ctx.currentTime;
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.08, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(t);
+  osc.stop(t + 0.04);
+}
+
+// Scheduled clicks at 120 bpm on the audio clock: even spacing means steady output, stutter means trouble.
+function toggleMetro() {
+  if (metroTimer) { clearInterval(metroTimer); metroTimer = null; $('metro').textContent = 'Metronome: off'; return; }
+  nextBeat = ctx.currentTime + 0.1;
+  metroTimer = setInterval(() => {
+    while (nextBeat < ctx.currentTime + 0.2) { click(nextBeat, 1500); nextBeat += 0.5; }
+  }, 50);
+  $('metro').textContent = 'Metronome: on';
+}
+
+function hit() {
+  click();
+  $('pad').classList.add('hit');
+  setTimeout(() => $('pad').classList.remove('hit'), 80);
+}
+
+$('start').onclick = start;
+$('metro').onclick = toggleMetro;
+$('pad').addEventListener('pointerdown', hit);
+addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); hit(); } });
+setInterval(render, 500); // outputLatency can change after start
+$('ua').textContent = navigator.userAgent;
+render();
+</script>
+</body>
+</html>

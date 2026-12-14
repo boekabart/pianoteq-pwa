@@ -105,6 +105,6 @@ COPY --from=publish /pub/wwwroot/_framework/Pianoteq.*.wasm* /usr/share/nginx/ht
 
 # Layer 8: Service worker and index (change with every app update)
 COPY --from=publish /pub/wwwroot/service-worker*.js* /usr/share/nginx/html/
-COPY --from=publish /pub/wwwroot/index.html* /usr/share/nginx/html/
+COPY --from=publish /pub/wwwroot/index.html* /pub/wwwroot/probe.html* /usr/share/nginx/html/
 
 EXPOSE 80
