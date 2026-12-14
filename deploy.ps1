@@ -39,6 +39,7 @@ switch ($Action.ToLower()) {
         docker run -d `
             --name pianoteq-pwa `
             -p ${Port}:80 `
+            --add-host pianoteq:192.168.86.30 `
             --restart unless-stopped `
             pianoteq-pwa:$Version
         

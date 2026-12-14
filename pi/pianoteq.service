@@ -1,0 +1,11 @@
+[Unit]
+Description=Pianoteq Headless
+After=sound.target
+
+[Service]
+ExecStart=%h/bin/pianoteq-headless.sh
+Restart=on-failure
+Nice=-10
+
+[Install]
+WantedBy=default.target

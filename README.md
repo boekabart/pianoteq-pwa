@@ -60,7 +60,7 @@ Access at http://localhost:8080.
 
 ### Prerequisites
 - Pianoteq 9 running with JSON-RPC enabled (Preferences → Remote control)
-- Update server URL in [src/Pianoteq.Pwa/Program.cs](src/Pianoteq.Pwa/Program.cs#L15) if not at `http://192.168.86.30:8081`
+- The PWA calls `/jsonrpc` on its own origin; nginx proxies that to host `pianoteq` port 8081 (set via `--add-host`/`extra_hosts`). On the Pi: `./deploy-pi.ps1`, see [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)
 
 ### Installing as PWA
 1. Open the app in Chrome/Edge
@@ -72,6 +72,7 @@ Access at http://localhost:8080.
 
 ## 📖 Documentation
 
+- [Raspberry Pi setup](docs/RASPBERRY-PI.md) - How the Pianoteq Pi is set up (service, audio, on-the-road)
 - [PWA Features & Architecture](docs/PWA.md) - Detailed PWA documentation
 - [API Reference](#api-coverage) - Complete API method list
 - [JSON-RPC Spec](docs/jsonrpc.html) - Pianoteq API documentation

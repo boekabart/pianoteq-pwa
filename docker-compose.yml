@@ -9,6 +9,8 @@ services:
     ports:
       - "8080:80"
     restart: unless-stopped
+    extra_hosts:
+      - "pianoteq:192.168.86.30"   # where Pianoteq's JSON-RPC (:8081) runs
     environment:
       - TZ=UTC
     labels:

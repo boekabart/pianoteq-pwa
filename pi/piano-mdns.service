@@ -1,0 +1,9 @@
+[Unit]
+Description=Announce piano.local via mDNS
+
+[Service]
+ExecStart=%h/bin/piano-mdns.sh
+Restart=always
+
+[Install]
+WantedBy=default.target

@@ -18,8 +18,8 @@ builder.Services.AddMudServices();
 // Add Blazored LocalStorage
 builder.Services.AddBlazoredLocalStorage();
 
-// Add Pianoteq client (configure your server URL here)
-builder.Services.AddScoped(sp => new PianoteqClient("http://192.168.86.30:8081"));
+// Pianoteq JSON-RPC is reverse-proxied by nginx at /jsonrpc on the same origin (see nginx.conf)
+builder.Services.AddScoped(sp => new PianoteqClient(builder.HostEnvironment.BaseAddress));
 
 // Add Favorites service
 builder.Services.AddScoped<FavoritesService>();

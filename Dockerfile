@@ -72,9 +72,6 @@ RUN dotnet publish src/Pianoteq.Pwa \
 #
 FROM nginx:alpine AS final
 
-# Install findutils for better file operations
-RUN apk add --no-cache findutils
-
 # Layer 1: nginx config (rarely changes)
 COPY nginx.conf /etc/nginx/nginx.conf
 
