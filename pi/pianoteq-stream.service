@@ -5,7 +5,10 @@ Description=Pianoteq audio stream (ALSA loopback -> WebSocket :8082)
 ExecStart=/usr/bin/python3 %h/bin/pianoteq-stream.py
 Restart=always
 RestartSec=2
-Nice=-10
+# Realtime like Pianoteq's own audio threads (RR 65), just below them; arecord inherits it.
+# Without it, nginx serving the PWA or a preset load delays capture/sending by 10-20 ms.
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=60
 
 [Install]
 WantedBy=default.target

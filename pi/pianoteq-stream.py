@@ -6,6 +6,7 @@ nginx proxies wss://piano.local/audio here. Wire format, one binary message per 
 Capture runs continuously (no silence suppression), so the receiver's clock sees a steady stream.
 """
 import asyncio
+import socket
 import struct
 
 import websockets
@@ -42,6 +43,11 @@ async def capture():
 
 
 async def handler(ws):
+    # DSCP EF ("voice"): Wi-Fi WMM puts these packets in the voice queue, ahead of bulk traffic
+    # like the PWA download. Only effective when the client connects here directly (:8082), not via nginx.
+    sock = ws.transport.get_extra_info("socket")
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, 0xB8)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_PRIORITY, 6)
     clients.add(ws)
     print(f"client connected ({len(clients)})", flush=True)
     try:
