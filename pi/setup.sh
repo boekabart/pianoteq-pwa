@@ -38,6 +38,11 @@ command -v iw >/dev/null || sudo apt-get install -y iw
 root_install "$D/wifi-powersave-off.conf" /etc/NetworkManager/conf.d/wifi-powersave-off.conf
 sudo iw dev wlan0 set power_save off 2>/dev/null || true
 
+# USB audio that shows up after the start script gave up (slow enumeration) restarts Pianoteq
+th_changed=
+root_install "$D/pianoteq-usb-audio.rules" /etc/udev/rules.d/90-pianoteq-usb-audio.rules
+[ -n "$th_changed" ] && sudo udevadm control --reload
+
 # Stage Air V2 prefs: copy of the home prefs, only the audio device and rate (48 kHz only) differ.
 # ponytail: made once; delete the file to regenerate it from the current home prefs.
 P=$HOME/.config/Modartt

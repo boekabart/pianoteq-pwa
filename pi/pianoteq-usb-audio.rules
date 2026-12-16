@@ -1,0 +1,3 @@
+# Late USB audio (Stage Air 041e, Focusrite 1235): restart Pianoteq so the
+# start script picks the matching prefs instead of the stream fallback.
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="card*", ATTRS{idVendor}=="041e|1235", RUN+="/usr/bin/systemctl --no-block --user -M bart@ restart pianoteq.service"

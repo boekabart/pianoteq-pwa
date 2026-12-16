@@ -101,7 +101,7 @@ Pianoteq has only one audio output, stored in its prefs. Pianoteq lists audio de
 
 - [`setup.sh`](../pi/setup.sh) creates the `-stageair` and `-stream` files once, from the home prefs (with `sed` on the `audio-setup` block). To regenerate one, delete it and deploy again.
 - Each prefs file keeps its own favourites and last preset, so they drift apart.
-- After swapping interfaces, reboot or run `systemctl --user restart pianoteq`.
+- Plugging in a Stage Air or Scarlett (USB vendor `041e`/`1235`) restarts Pianoteq on its own, through the udev rule `/etc/udev/rules.d/90-pianoteq-usb-audio.rules` ([`pianoteq-usb-audio.rules`](../pi/pianoteq-usb-audio.rules)). This covers interfaces that appear after the 15 s wait: on the road, with the A-49 on the same bus, the Stage Air took 27 s once and the keyboard 70 s (USB errors -71). Unplugging doesn't restart it; to go back to the stream, run `systemctl --user restart pianoteq`.
 - Which prefs were used: `journalctl --user -u pianoteq -b | grep Using`.
 - Backups from before all this: `Pianoteq91.prefs.bak-20261214`, `~/bin/pianoteq-headless.sh.bak-20261214`.
 
@@ -185,6 +185,7 @@ Pianoteq ─► hw:Loopback,0 (48 kHz S16, period 256) ─► hw:Loopback,1 ─�
 | `snd-aloop-modprobe.conf`, `snd-aloop-modules.conf` | `/etc/modprobe.d/snd-aloop.conf`, `/etc/modules-load.d/snd-aloop.conf` |
 | `triggerhappy-volume.conf`, `triggerhappy-override.conf` | `/etc/triggerhappy/triggers.d/stageair-volume.conf`, `/etc/systemd/system/triggerhappy.service.d/override.conf` |
 | `wifi-powersave-off.conf` | `/etc/NetworkManager/conf.d/` |
+| `pianoteq-usb-audio.rules` | `/etc/udev/rules.d/90-pianoteq-usb-audio.rules` |
 
 - The image is built locally with `--platform linux/arm64` (the final stage has no `RUN`, so no emulation is needed). It is sent as `docker save` → `scp` → `docker load`, without a registry, so this works offline too.
 - Not in git: the Pianoteq prefs (runtime state that Pianoteq rewrites), the ALSA mixer state (`/var/lib/alsa/asound.state`), Wi‑Fi profiles (they contain passwords), and the Pianoteq binary/licence.
