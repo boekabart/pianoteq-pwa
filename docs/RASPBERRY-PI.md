@@ -11,13 +11,13 @@ MIDI keyboard (Roland digital piano at home, Roland A-49 on the road) ──USB�
                                                                              │
              ┌───────────────────────────────┬───────────────────────────────┤ (one of these, chosen at start)
              ▼                               ▼                               ▼
-   Focusrite Scarlett Solo          Creative Stage Air V2           ALSA loopback ─► stream ─► browser
-   (home, 44.1 kHz)                 (road, 48 kHz)                  (no USB audio, 48 kHz)   (phone/iPad/PC)
+   Focusrite Scarlett Solo          Creative Stage Air V2           (browser stream: off for now)
+   (home, 44.1 kHz)                 (road, 48 kHz)                  (see "Browser as speaker")
 
 Browser ──HTTP──► http://piano.local  (nginx in Docker on the Pi, port 80)
                     ├─ /             → PWA (preset browser / remote)
                     ├─ /jsonrpc      → Pianoteq :8081
-                    ├─ /audio        → live audio stream (WebSocket, pianoteq-stream :8082)
+                    ├─ /audio        → live audio stream (WebSocket, off for now)
                     ├─ /listen.html  → stream receiver
                     └─ /probe.html   → browser audio latency probe
 ```
@@ -30,7 +30,7 @@ Browser ──HTTP──► http://piano.local  (nginx in Docker on the Pi, port
 | Part | Details |
 |---|---|
 | Board | Raspberry Pi 5 Model B, 8 GB |
-| Audio out | Focusrite Scarlett Solo 4th Gen (USB), or Creative Stage Air V2 (USB), or the browser stream |
+| Audio out | Focusrite Scarlett Solo 4th Gen (USB), or Creative Stage Air V2 (USB), (browser stream switched off for now) |
 | MIDI in | Roland Digital Piano (USB, also exposes an audio interface, which isn't used). On the road: Roland A‑49 |
 | Network | Wi‑Fi `wlan0` (5 GHz at home), DHCP, normally `192.168.86.30`. Known networks: home and the Starlink hotspot `TheMoon` (`nmcli con show`). No Ethernet connected |
 | Names | `retropie.local` (Avahi) and `piano.local` (user service `piano-mdns`, follows IP changes). The bare name `retropie` works only through the home router (`retropie.lan`), and Chrome blocks it |
@@ -63,19 +63,17 @@ Options if this matters:
 
 ## Boot sequence (~16 s until everything runs)
 
-1. **Kernel.** `snd-aloop` is loaded from `/etc/modules-load.d/snd-aloop.conf` (card id `Loopback`, 1 substream).
-2. **System services:**
+1. **System services:**
    - NetworkManager joins a known Wi‑Fi network, with power save off (`/etc/NetworkManager/conf.d/wifi-powersave-off.conf`).
    - Avahi announces `retropie.local`.
    - triggerhappy runs as `bart` (override in `/etc/systemd/system/triggerhappy.service.d/`) and maps the Stage Air volume buttons.
    - Docker starts container `pianoteq-pwa` (`--restart unless-stopped`): nginx on port 80.
    - The RetroPie splash screen and EmulationStation start too.
-3. **User services of `bart`** (linger is enabled, so they start without a login):
+2. **User services of `bart`** (linger is enabled, so they start without a login):
    - `pianoteq`: [`pianoteq-headless.sh`](../pi/pianoteq-headless.sh) picks the prefs file by which USB audio interface is present (see the next section), then starts Pianoteq.
-   - `pianoteq-stream`: captures the loopback and serves the stream on `:8082`.
    - `piano-mdns`: announces `piano.local`.
 
-With the Scarlett or Stage Air present, Pianoteq starts as soon as the card shows up, so there's no extra delay compared with the old setup. With no USB audio interface it waits the full 15 s before falling back to the stream.
+With the Scarlett or Stage Air present, Pianoteq starts as soon as the card shows up, so there's no extra delay compared with the old setup. With no USB audio interface the start script keeps waiting (JSON-RPC and the PWA are unavailable until then).
 
 ## Pianoteq
 
@@ -91,17 +89,18 @@ Pianoteq's audio threads run `SCHED_RR` 65, and its MIDI input thread runs `SCHE
 
 ### Audio output selection
 
-Pianoteq has only one audio output, stored in its prefs. Pianoteq lists audio devices only when it starts, and the JSON-RPC API can read the device (`getAudioDeviceInfo`) but can't set it. So the start script waits up to 15 s for a USB interface and passes the matching prefs file with `--prefs`:
+Pianoteq has only one audio output, stored in its prefs. Pianoteq lists audio devices only when it starts, and the JSON-RPC API can read the device (`getAudioDeviceInfo`) but can't set it. So the start script waits (indefinitely) for a USB interface and passes the matching prefs file with `--prefs`:
 
 | Connected | Prefs | Device / rate / buffer |
 |---|---|---|
 | Scarlett Solo (wins if more than one is connected) | `Pianoteq91.prefs` | Scarlett, 44.1 kHz, 256 |
 | Stage Air V2 | `Pianoteq91-stageair.prefs` | Stage Air, **48 kHz** (the only rate it supports), 256 |
-| neither | `Pianoteq91-stream.prefs` | `Loopback … (1)` = `hw:Loopback,0`, 48 kHz, **256** |
+| neither | — | keeps waiting |
 
 - [`setup.sh`](../pi/setup.sh) creates the `-stageair` and `-stream` files once, from the home prefs (with `sed` on the `audio-setup` block). To regenerate one, delete it and deploy again.
 - Each prefs file keeps its own favourites and last preset, so they drift apart.
-- Plugging in a Stage Air or Scarlett (USB vendor `041e`/`1235`) restarts Pianoteq on its own, through the udev rule `/etc/udev/rules.d/90-pianoteq-usb-audio.rules` ([`pianoteq-usb-audio.rules`](../pi/pianoteq-usb-audio.rules)). This covers interfaces that appear after the 15 s wait: on the road, with the A-49 on the same bus, the Stage Air took 27 s once and the keyboard 70 s (USB errors -71). Unplugging doesn't restart it; to go back to the stream, run `systemctl --user restart pianoteq`.
+- Plugging in a Stage Air or Scarlett (USB vendor `041e`/`1235`) restarts Pianoteq on its own, through the udev rule `/etc/udev/rules.d/90-pianoteq-usb-audio.rules` ([`pianoteq-usb-audio.rules`](../pi/pianoteq-usb-audio.rules)). That handles re-plugging: unplugging the Stage Air sets Pianoteq to `"status":"stopped"`, and plugging it back in restarts it (tested via USB `authorized` 0/1). It also covers slow enumeration: on the road, with the A-49 on the same bus, the Stage Air once took 27 s and the keyboard 70 s (USB errors -71).
+- MIDI keyboards can be unplugged and replugged freely: Pianoteq follows ALSA sequencer announcements and reconnects new ports itself, no restart.
 - Which prefs were used: `journalctl --user -u pianoteq -b | grep Using`.
 - Backups from before all this: `Pianoteq91.prefs.bak-20261214`, `~/bin/pianoteq-headless.sh.bak-20261214`.
 
@@ -115,7 +114,7 @@ curl -s http://piano.local/jsonrpc -H 'Content-Type: application/json' \
 `"status":"running"` means audio is flowing. `"stopped"` usually means the configured device isn't connected.
 
 ```sh
-systemctl --user status pianoteq pianoteq-stream piano-mdns
+systemctl --user status pianoteq piano-mdns
 journalctl --user -u pianoteq -f
 ```
 
@@ -126,7 +125,9 @@ journalctl --user -u pianoteq -f
   - **Elsewhere** (`docker-compose up -d` / `deploy.ps1`, port 8080) still works. There `pianoteq` points at `192.168.86.30`.
 - **`~/remote-for-pianoteq`** on the Pi: an older third-party remote. Nothing serves it.
 
-## Browser as speaker: live stream
+## Browser as speaker: live stream (switched off for now)
+
+**Off since 2026-12-16** (not used for now; the Pi should wait for USB audio instead). `setup.sh` disables `pianoteq-stream` and removes `snd-aloop`; the code and `Pianoteq91-stream.prefs` remain. To bring it back, revert the commit "Switch off the browser stream" and redeploy. What follows describes how it worked.
 
 With no USB audio interface connected, Pianoteq plays to the loopback and any browser can be the speaker. Open **http://piano.local/listen.html** and press Start. On iOS this works even in silent mode.
 
@@ -159,11 +160,11 @@ Pianoteq ─► hw:Loopback,0 (48 kHz S16, period 256) ─► hw:Loopback,1 ─�
 
 ## On the road: Creative Stage Air V2 + Roland A‑49
 
-- Plug both in before boot: Pianoteq picks the Stage Air prefs (48 kHz).
+- Plug in whenever: Pianoteq waits for the Stage Air and restarts when it is (re)plugged.
 - **Volume:** in USB mode the Stage Air's buttons don't change the speaker's own volume. They send HID volume keys to the Pi. triggerhappy maps these to ALSA `PCM` on card `V2`: ±5% per step (auto-repeat while held), and mute toggles. The default is stored at 100% (0 dB) with `alsactl store`. It was 66% (−20 dB), which made it very quiet.
 - The A‑49 needs no configuration.
-- Remote control and the stream need a network that the Pi and the phone share, for example `TheMoon`: then use `http://piano.local`. Without a network, Pianoteq starts with the last preset.
-- Power: a Pi 5 needs a 5 V / 5 A (27 W) USB‑C supply or power bank. USB devices draw power from the Pi as well.
+- Remote control needs a network that the Pi and the phone share, for example `TheMoon`: then use `http://piano.local`. Without a network, Pianoteq starts with the last preset.
+- Power: a Pi 5 needs a 5 V / 5 A (27 W) USB‑C supply or power bank. With a supply that doesn't offer 5 A (many 100 W laptop chargers top out at 3 A on 5 V), the Pi limits all USB ports together to 600 mA.
 
 ## Deploying (everything is in this repo)
 
@@ -174,15 +175,13 @@ Pianoteq ─► hw:Loopback,0 (48 kHz S16, period 256) ─► hw:Loopback,1 ─�
 
 [`pi/setup.sh`](../pi/setup.sh) runs on the Pi. You can run it any number of times: it changes nothing that's already in place.
 - It installs changed files and restarts only the affected service. Pianoteq is restarted only when its own start script or service changed, so a redeploy doesn't cut the sound.
-- It creates the `-stageair` and `-stream` prefs if they're missing, loads `snd-aloop` and enables linger.
-- Missing packages it installs: `avahi-utils`, `python3-websockets`, `iw`, `docker.io`.
+- It creates the `-stageair` (and unused `-stream`) prefs if they're missing, removes the stream setup and enables linger.
+- Missing packages it installs: `avahi-utils`, `iw`, `docker.io`.
 
 | File in `pi/` | Installed as |
 |---|---|
 | `pianoteq-headless.sh`, `pianoteq.service` | `~/bin/`, `~/.config/systemd/user/` |
-| `pianoteq-stream.py`, `pianoteq-stream.service` | `~/bin/`, `~/.config/systemd/user/` |
 | `piano-mdns.sh`, `piano-mdns.service` | `~/bin/`, `~/.config/systemd/user/` |
-| `snd-aloop-modprobe.conf`, `snd-aloop-modules.conf` | `/etc/modprobe.d/snd-aloop.conf`, `/etc/modules-load.d/snd-aloop.conf` |
 | `triggerhappy-volume.conf`, `triggerhappy-override.conf` | `/etc/triggerhappy/triggers.d/stageair-volume.conf`, `/etc/systemd/system/triggerhappy.service.d/override.conf` |
 | `wifi-powersave-off.conf` | `/etc/NetworkManager/conf.d/` |
 | `pianoteq-usb-audio.rules` | `/etc/udev/rules.d/90-pianoteq-usb-audio.rules` |

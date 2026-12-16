@@ -14,9 +14,6 @@ pianoteq_changed=$changed changed=
 install_if_changed "$D/piano-mdns.sh" "$HOME/bin/piano-mdns.sh" 755
 install_if_changed "$D/piano-mdns.service" "$HOME/.config/systemd/user/piano-mdns.service" 644
 mdns_changed=$changed changed=
-install_if_changed "$D/pianoteq-stream.py" "$HOME/bin/pianoteq-stream.py" 755
-install_if_changed "$D/pianoteq-stream.service" "$HOME/.config/systemd/user/pianoteq-stream.service" 644
-stream_changed=$changed
 
 # System files (root): Stage Air volume buttons via triggerhappy
 th_changed=
@@ -27,14 +24,16 @@ root_install "$D/triggerhappy-volume.conf" /etc/triggerhappy/triggers.d/stageair
 root_install "$D/triggerhappy-override.conf" /etc/systemd/system/triggerhappy.service.d/override.conf
 if [ -n "$th_changed" ]; then sudo systemctl daemon-reload; sudo systemctl restart triggerhappy; echo "restarted triggerhappy"; fi
 
-# ALSA loopback card for the browser stream: Pianoteq plays to hw:Loopback,0, the streamer captures hw:Loopback,1
-th_changed=
-root_install "$D/snd-aloop-modprobe.conf" /etc/modprobe.d/snd-aloop.conf
-root_install "$D/snd-aloop-modules.conf" /etc/modules-load.d/snd-aloop.conf
-grep -q Loopback /proc/asound/cards || sudo modprobe snd-aloop
+# Browser stream (ALSA loopback + WebSocket streamer) is switched off for now: remove it if present.
+# To bring it back, revert the commit that added this block.
+if systemctl --user is-enabled --quiet pianoteq-stream 2>/dev/null; then
+  systemctl --user disable --now pianoteq-stream; echo "disabled pianoteq-stream"
+fi
+sudo rm -f /etc/modules-load.d/snd-aloop.conf /etc/modprobe.d/snd-aloop.conf
+grep -q Loopback /proc/asound/cards && sudo modprobe -r snd-aloop 2>/dev/null && echo "unloaded snd-aloop"
 
 # Wi-Fi power save off (all networks; persistent via NetworkManager, immediate via iw)
-command -v iw >/dev/null || sudo apt-get install -y iw
+[ -x /usr/sbin/iw ] || sudo apt-get install -y iw
 root_install "$D/wifi-powersave-off.conf" /etc/NetworkManager/conf.d/wifi-powersave-off.conf
 sudo iw dev wlan0 set power_save off 2>/dev/null || true
 
@@ -59,14 +58,12 @@ if [ -f "$P/Pianoteq91.prefs" ] && [ ! -f "$P/Pianoteq91-stream.prefs" ]; then
 fi
 
 command -v avahi-publish >/dev/null || sudo apt-get install -y avahi-utils
-python3 -c "import websockets" 2>/dev/null || sudo apt-get install -y python3-websockets
 
 sudo loginctl enable-linger "$USER"
 systemctl --user daemon-reload
-systemctl --user enable --quiet pianoteq piano-mdns pianoteq-stream
+systemctl --user enable --quiet pianoteq piano-mdns
 if [ -n "$pianoteq_changed" ]; then systemctl --user restart pianoteq; echo "restarted pianoteq"; fi
 if [ -n "$mdns_changed" ]; then systemctl --user restart piano-mdns; echo "restarted piano-mdns"; fi
-if [ -n "$stream_changed" ]; then systemctl --user restart pianoteq-stream; echo "restarted pianoteq-stream"; fi
 
 if ! command -v docker >/dev/null; then
   sudo apt-get update && sudo apt-get install -y docker.io
